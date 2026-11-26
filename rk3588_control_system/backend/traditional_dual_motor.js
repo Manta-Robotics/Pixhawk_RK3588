@@ -67,7 +67,7 @@ export class TraditionalDualMotorLimiter {
     }
     const nowMoving = this.motors.left !== 0 || this.motors.right !== 0;
     if (moving && !nowMoving) this.reverseReadyAt = now + this.config.reverseNeutralMs;
-    if (nowMoving && !hold) this.lastDirection = direction;
+    if (nowMoving && !hold && direction !== 0) this.lastDirection = direction;
     this.output = motorTargetsToManual(this.motors.left, this.motors.right, this.throttleSpan, this.steeringSpan);
     return { ...this.output };
   }

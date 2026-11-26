@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {UwbFollowController} from '../backend/uwb_follow.js';
+import {UwbSideFollowController} from '../backend/uwb_side_follow.js';
+import {TraditionalManualPropulsion} from '../backend/traditional_manual_propulsion.js';
 import {IntermittentUwbFollow} from '../backend/uwb_target_prediction.js';
 import {UwbAutoResume} from '../backend/uwb_auto_resume.js';
 import {LastUwbPointApproach, holdForMissingUwb} from '../backend/uwb_loss_policy.js';
@@ -119,6 +121,44 @@ test('a genuine Pixhawk disconnect still stops the session',()=>{
  const f=fixture();f.step(true);f.c.systemState.isConnected=false;f.step(false);
  assert.equal(f.c.uwbFollowState.active,false);assert.equal(f.c.uwbFollowState.reason,'pixhawk_offline');
  assert.equal(f.commands.filter(x=>x.cmd==='DISARM').length,1);
+});
+
+test('the server keeps short side-follow recovery in the current armed session', () => {
+  const run = fixture();
+  const { c, t, commands } = run;
+  c.uwbFollowController = new UwbSideFollowController({ ...config, relative_nmpc: {enabled: false}, side_receiver_fov_half_deg: 90 });
+  c.uwbFollowController.setMode('left');
+  c.traditionalManualPropulsion = new TraditionalManualPropulsion({ throttle_accel_percent_s: 30 });
+  c.traditionalManualPropulsion.reset(run.time());
+  for (let i = 0; i < 21; i++) {
+    t.uwb.distanceM = 4 + i * 0.04;
+    run.step(true);
+  }
+  assert.equal(c.uwbFollowState.reason, 'side_tracking');
+  assert.ok(c.systemState.roverControl.throttle > 0);
+
+  t.guidanceSource = 'unavailable';
+  for (let i = 0; i < 6; i++) {
+    run.step(false);
+    assert.equal(c.uwbFollowState.positionWaiting, true);
+    assert.equal(c.uwbFollowState.active, true);
+    assert.equal(c.systemState.roverControl.throttle, 0);
+    assert.equal(c.systemState.roverControl.steering, 0);
+  }
+
+  t.guidanceSource = 'uwb';
+  for (let i = 0; i < 3; i++) {
+    t.uwb.distanceM = 5.08 + i * 0.04;
+    run.step(true);
+    if (i === 0) assert.equal(c.systemState.roverControl.throttle, 0);
+    if (i === 1) {
+      assert.equal(c.uwbFollowState.reason, 'side_reacquiring');
+      assert.ok(c.systemState.roverControl.throttle > 0 && c.systemState.roverControl.throttle <= 3);
+    }
+  }
+  assert.equal(c.uwbFollowState.reason, 'side_tracking');
+  assert.ok(c.systemState.roverControl.throttle > 0 && c.systemState.roverControl.throttle <= 6);
+  assert.equal(commands.filter(command => ['ARM', 'DISARM', 'STOP'].includes(command.cmd)).length, 0);
 });
 
 function startFixture(){

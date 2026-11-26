@@ -3,6 +3,7 @@ import { TraditionalFastGuidance } from './traditional_fast_guidance.js';
 import { usableControlEstimate } from './uwb_target_prediction.js';
 import { RelativeImuControl } from './uwb_relative_imu.js';
 import { RELATIVE_NMPC_DEFAULTS } from './uwb_relative_nmpc.js';
+import { uwbMeasurementUntrusted, uwbRawProtection } from './uwb_quality.js';
 
 const DEG_TO_RAD = Math.PI / 180;
 
@@ -246,6 +247,13 @@ export class UwbFollowController {
       return zero('uwb_stale');
     }
     if (yawDeg === null) return zero('imu_invalid');
+    if (typeof this.coverage === 'function' && telemetry.armed !== true) {
+      const mode = { controlMode: 'relative_manual', requiredFlightMode: 'MANUAL' };
+      if (uwbMeasurementUntrusted(uwb)) return zero('uwb_measurement_untrusted', mode);
+      const raw = uwbRawProtection(uwb, now, { safetyDistanceM: this.config.safetyDistanceM,
+        uwbTimeoutMs: this.config.uwbTimeoutMs, receiverFovHalfDeg: this.coverage(uwb) });
+      if (raw) return zero(raw, mode);
+    }
     let navigationReason = null;
     if (finite(gps.fixType, 0) < this.config.minimumGpsFixType) {
       navigationReason = 'gps_fix_invalid';
@@ -307,13 +315,14 @@ export class UwbFollowController {
     };
   }
 
-  update({ now = Date.now(), telemetry = {}, connected = false, controlMode = 'auto', targetEstimate = null, targetMotionEstimate = null } = {}) {
+  update({ now = Date.now(), telemetry = {}, connected = false, controlMode = 'auto', targetEstimate = null, targetMotionEstimate = null, followReference = null } = {}) {
     const preflight = this.preflight({ now, telemetry, connected, controlMode, targetEstimate });
     if (!preflight.safe) return preflight;
     if(this.config.executionMode==='relative_imu') {
       if(String(telemetry.flightMode||'').toUpperCase()!=='MANUAL') return zero('manual_required',{controlMode:'relative_manual',requiredFlightMode:'MANUAL'});
       if(telemetry.armed!==true)return zero('armed_required',{controlMode:'relative_manual',requiredFlightMode:'MANUAL'});
-      return this.relativeImuControl.update({now,preflight,telemetry,estimate:targetMotionEstimate,guidance:this.traditionalFastGuidance});
+      return this.relativeImuControl.update({now,preflight,telemetry,estimate:targetMotionEstimate,
+        guidance:this.traditionalFastGuidance,reference:followReference});
     }
     const {
       distanceM,

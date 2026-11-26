@@ -91,6 +91,18 @@ test('an outer-loop zero between forward and reverse does not bypass the neutral
   assert.ok(reverse.left < 0 && reverse.left === reverse.right);
 });
 
+test('a side-follow coast command slews to zero, while distance protection still cuts immediately', () => {
+  const p = new TraditionalManualPropulsion({ throttle_decel_percent_s: 45, maximum_dt_s: 0.1 });
+  p.reset(1000);
+  const initial = motors(settle(p, 20, 4.5));
+  const coast = { safe: true, followMode: 'left', slewToNeutral: true, reason: 'side_tracking',
+    throttlePercent: 0, steeringDegrees: 0 };
+  const next = motors(update(p, 4100, 0, 0, ready, { result: coast }));
+  assert.deepEqual(next, { left: initial.left - 4.5, right: initial.right - 4.5 });
+  const stop = motors(update(p, 4200, 0, 0, ready, { result: { ...coast, reason: 'holding_distance' } }));
+  assert.deepEqual(stop, { left: 0, right: 0 });
+});
+
 test('mode, arming, link, pilot parameter and sensor faults cannot leave a live target', () => {
   for (const [telemetry, extra, reason] of [
     [{ ...ready, flightMode: 'ACRO' }, {}, 'manual_required'],

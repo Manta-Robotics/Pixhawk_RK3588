@@ -47,16 +47,19 @@ test('production side-position API enforces ownership, validates values and neve
   const ownerApi = api(base, ownerCookie, ownerId), viewerApi = api(base, viewerCookie, viewerId);
   assert.equal((await ownerApi('/api/control/claim', {})).status, 200);
   assert.equal((await viewerApi('/api/uwb-follow/mode', { mode: 'right' })).status, 403);
-  const left = await (await ownerApi('/api/uwb-follow/mode', { mode: 'left', distanceM: 3 })).json();
+  const left = await (await ownerApi('/api/uwb-follow/mode', { mode: 'left', distanceM: 3, angleDeg: 75, angleToleranceDeg: 6 })).json();
   assert.equal(left.success, true); assert.equal(left.state.followMode, 'left');
   assert.equal(left.state.sideDistanceM, 3); assert.equal(left.state.active, false);
+  assert.equal(left.state.desiredBearingDeg, 75);
+  assert.equal(left.state.sideAngleToleranceDeg, 6);
   assert.equal(left.state.trackingMethod, 'traditional');
-  for (const body of [{ mode: 'orbit' }, { mode: 'right', distanceM: '2' }, { mode: 'right', distanceM: 30 }])
+  for (const body of [{ mode: 'orbit' }, { mode: 'right', distanceM: '2' }, { mode: 'right', distanceM: 30 },
+    { mode: 'right', angleDeg: 100 }, { mode: 'right', angleToleranceDeg: 0 }])
     assert.equal((await ownerApi('/api/uwb-follow/mode', body)).status, 409);
   assert.equal((await ownerApi('/api/uwb-follow/method', { method: 'neural' })).status, 409);
   const state = await (await ownerApi('/api/uwb-follow/state')).json();
   assert.equal(state.followMode, 'left'); assert.deepEqual(state.followModes, ['rear', 'left', 'right']);
-  assert.equal(state.sideFollow.requiresGps, true);
+  assert.equal(state.sideFollow.requiresGps, false);
   assert.equal((await ownerApi('/api/uwb-follow/mode', { mode: 'right', distanceM: 2.5 })).status, 200);
   await new Promise((resolve, reject) => bridge.send(Buffer.from(JSON.stringify({ type: 'connection', payload: { connected: true } })),
     telemetryPort, '127.0.0.1', error => error ? reject(error) : resolve()));

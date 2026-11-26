@@ -25,6 +25,10 @@ export class TraditionalManualPropulsion {
     if (reason || result.reason === 'holding_distance') {
       return { ...this.reset(now), safe: !reason, reason: reason || 'neutral' };
     }
+    if (throttle === 0 && result.slewToNeutral === true && ['left', 'right'].includes(result.followMode)) {
+      this.limiter.setTarget({ throttle: 0, steering: 0 });
+      return { ...this.limiter.step(now), safe: true, reason: 'decelerating' };
+    }
     if (throttle === 0) {
       // The outer loop also passes through zero when reversing. Clear thrust
       // immediately but retain the shared limiter's direction and neutral dwell.

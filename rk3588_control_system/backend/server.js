@@ -153,6 +153,7 @@ const uwbGpsDriftHold = new UwbGpsDriftHold(uwbControllerConfig);
 let startUwbFollowRequest = null;
 const traditionalUwbFollowController = new UwbFollowController({ ...uwbControllerConfig, manual_propulsion: 'single_side' });
 const sideUwbFollowController = new UwbSideFollowController({ ...uwbControllerConfig,
+  relative_nmpc: { ...uwbControllerConfig.relative_nmpc, enabled: false },
   side_receiver_fov_half_deg: config.uwb_dual?.receiver_fov_half_deg });
 let uwbFollowMode = 'rear';
 const uwbPathPlanner = new SmoothedUwbPath(traditionalUwbFollowController.config);
@@ -4101,12 +4102,12 @@ function selectUwbTrackingMethod(requestedMethod) {
   return { ok: true, method };
 }
 
-function selectUwbFollowMode(requestedMode, distanceM) {
+function selectUwbFollowMode(requestedMode, distanceM, angleDeg, angleToleranceDeg) {
   if (!FOLLOW_MODES.includes(requestedMode)) return { ok: false, error: 'follow_mode_must_be_rear_left_or_right' };
   if (uwbFollowState.active || uwbFollowTransitionBusy || uwbAutoResume.pending)
     return { ok: false, error: 'stop_tracking_before_switching_mode' };
   const distance = distanceM === undefined ? sideUwbFollowController.options.distance_m : distanceM;
-  try { sideUwbFollowController.setMode(requestedMode === 'rear' ? 'left' : requestedMode, distance); }
+  try { sideUwbFollowController.setMode(requestedMode === 'rear' ? 'left' : requestedMode, distance, angleDeg, angleToleranceDeg); }
   catch (error) { return { ok: false, error: error.message }; }
   // Selecting a position never starts propulsion or changes flight mode.
   sendUwbFollowStop('follow_mode_switch');
@@ -4119,7 +4120,8 @@ function selectUwbFollowMode(requestedMode, distanceM) {
   if (uwbFollowMode !== 'rear') uwbTrackingMethod = 'traditional';
   uwbFollowController = uwbFollowMode !== 'rear' ? sideUwbFollowController
     : uwbTrackingMethod === 'neural' ? neuralUwbFollowController : traditionalUwbFollowController;
-  publishUwbFollowState({ ...idleUwbFollowResult('mode_selected'), sideDistanceM: distance }, false);
+  publishUwbFollowState({ ...idleUwbFollowResult('mode_selected'), ...sideUwbFollowController.referenceSettings(),
+    desiredBearingDeg: requestedMode === 'rear' ? 0 : sideUwbFollowController.referenceSettings().desiredBearingDeg }, false);
   addLog('UWB_FOLLOW', `Follow position selected: ${uwbFollowMode}, side distance ${distance}m`);
   return { ok: true };
 }
@@ -4414,16 +4416,14 @@ function updateUwbFollow() {
     connected: systemState.isConnected,
     controlMode: uwbFollowControlMode
   };
-  // Side guidance requires live measurements and its own confirmed ground
-  // track. Rear-follow prediction cannot turn stale data into a side route.
+  // The side controller keeps its own qualified target history through gaps.
   let result;
-  if (controlTelemetry.guidanceSource === 'unavailable') {
+  if (controlTelemetry.guidanceSource === 'unavailable' && !uwbFollowController.followMode) {
     // Visual bearing alone has no range. Do not enter rear prediction, last-point
     // approach, or GPS drift guidance. The existing mode/arm/link checks still apply.
     const reason = controlTelemetry.uwb.rejectionReason === 'target_identity_changed' ? 'target_identity_changed' : 'uwb_stale';
     const stale = { safe: false, reason, controlMode: uwbFollowControlMode };
     result = holdForMissingUwb({ ...followInput, enabled: true, result: stale, imuTimeoutMs: uwbFollowController.config.navigationTimeoutMs });
-    if (!uwbFollowState.positionWaiting) intermittentUwbFollow.reset();
     lastUwbPointApproach.reset();
   } else {
     result = !uwbFollowController.followMode ? intermittentUwbFollow.update(followInput)
@@ -4439,7 +4439,8 @@ function updateUwbFollow() {
     result.fusionReason = controlTelemetry.fusionReason;
   }
   if (result.positionWaiting && !uwbFollowState.positionWaiting) {
-    uwbFollowController.reset();
+    if (!uwbFollowController.followMode) uwbFollowController.reset();
+    intermittentUwbFollow.reset();
     addLog('UWB_FOLLOW', 'UWB position unavailable; maintaining neutral output in the current armed session');
   } else if (!result.positionWaiting && uwbFollowState.positionWaiting && result.safe) {
     addLog('UWB_FOLLOW', 'UWB position recovered; continuing the current armed session');
@@ -4961,7 +4962,7 @@ app.get('/api/uwb-follow/state', (_req, res) => {
     trackingMethod: uwbTrackingMethod,
     followMode: uwbFollowMode,
     followModes: FOLLOW_MODES,
-    sideFollow: { ...sideUwbFollowController.options, requiresGps: true,
+    sideFollow: { ...sideUwbFollowController.options, requiresGps: false,
       receiverFovHalfDeg: sideUwbFollowController.receiverFovHalfDeg },
     trackingMethods: {
       traditional: { available: true, controllerProfile: traditionalUwbFollowController.config.controllerProfile, propulsion: UWB_ACRO ? 'acro_velocity' : UWB_RELATIVE_NMPC ? 'optional_gps_relative_nmpc' : UWB_RELATIVE_IMU ? 'uwb_imu_optional_gps_speed' : 'dual_motor', controlMode: UWB_ACRO ? 'relative_acro' : 'relative_manual', requiredFlightMode: UWB_ACRO ? 'ACRO' : 'MANUAL', outputLogicVersion: UWB_ACRO ? 'traditional_acro_v1' : UWB_RELATIVE_NMPC ? 'relative_nmpc_forward_arc_v1' : UWB_RELATIVE_IMU ? 'relative_optional_gps_v1' : 'traditional_dual_v1' },
@@ -5037,7 +5038,7 @@ app.post('/api/uwb-follow/method', (req, res) => {
 });
 
 app.post('/api/uwb-follow/mode', (req, res) => {
-  const result = selectUwbFollowMode(req.body?.mode, req.body?.distanceM);
+  const result = selectUwbFollowMode(req.body?.mode, req.body?.distanceM, req.body?.angleDeg, req.body?.angleToleranceDeg);
   if (!result.ok) return res.status(409).json({ success: false, message: result.error, state: uwbFollowState });
   return res.json({ success: true, followMode: uwbFollowMode, state: uwbFollowState });
 });
