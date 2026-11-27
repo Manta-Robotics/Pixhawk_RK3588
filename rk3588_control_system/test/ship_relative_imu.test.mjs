@@ -210,3 +210,28 @@ test('calibrated low-speed profile holds neutral before using a shorter distance
  assert.equal(result.rearCoast.speedSource, 'configured_limit');
  assert.equal(result.throttlePercent, 0);
 });
+
+test('closer rear follow keeps its steady reference and raises protection as a UWB fix ages', () => {
+ const controller = new UwbFollowController({
+  ...coastConfig, rear_coast_guard: { enabled: true, uwb_only_low_speed: {
+   enabled: true, speed_bound_mps: .90, throttle_limit_percent: 24, neutral_settle_ms: 8000,
+   target_distance_m: 1.84,
+  } },
+ });
+ let result;
+ for (let now = 1000; now <= 11500; now += 100) {
+  result = controller.update({ now, telemetry: packet(now, 3), connected: true });
+ }
+ assert.equal(result.rearCoast.speedSource, 'low_speed_profile');
+ assert.equal(result.rearCoast.followingDistanceM, 1.84);
+ assert.ok(result.rearCoast.stopDistanceM < 1.84);
+ assert.ok(result.throttlePercent > 18 && result.throttlePercent <= 24);
+
+ const aging = packet(11600, 1.90);
+ aging.uwb.measurementUpdatedAt = 11250;
+ const protectedResult = controller.update({ now: 11600, telemetry: aging, connected: true });
+ assert.equal(protectedResult.reason, 'holding_distance');
+ assert.ok(protectedResult.rearCoast.stopDistanceM > 1.90);
+ assert.equal(protectedResult.throttlePercent, 0);
+ assert.equal(protectedResult.steeringDegrees, 0);
+});

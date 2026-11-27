@@ -108,9 +108,10 @@
       "coast_offset_m": 0.03,
       "uwb_only_low_speed": {
         "enabled": false,
-        "speed_bound_mps": 0.72,
-        "throttle_limit_percent": 18,
-        "neutral_settle_ms": 8000
+        "speed_bound_mps": 0.9,
+        "throttle_limit_percent": 24,
+        "neutral_settle_ms": 8000,
+        "target_distance_m": 1.84
       }
     },
     "side_follow": {

@@ -111,7 +111,8 @@ export class RelativeImuControl {
    ? rearCoastConstraint({ now, telemetry, config: c, appliedThrottle: this.throttle, motion: this.rearCoastMotion }) : null;
   const followingDistance=reference?.distanceM??rearCoast?.followingDistanceM??c.followingDistanceM;
   const error=d-followingDistance;
-  const controlled=Math.abs(error)<=c.rangeDeadbandM?0:error;
+  const distanceDeadband=rearCoast?.closeRangeTracking?Math.min(c.rangeDeadbandM,.04):c.rangeDeadbandM;
+  const controlled=Math.abs(error)<=distanceDeadband?0:error;
   const progress=clamp((d-c.distanceHoldUpperM)/Math.max(.01,c.safetyResumeDistanceM-c.distanceHoldUpperM),0,1);
   const approachLimit=c.closeApproachMaxSpeedMps*progress+c.rangeGain*Math.max(0,d-c.safetyResumeDistanceM);
   const deceleration=Math.max(.05,c.prediction.braking_deceleration_mps2??.3);

@@ -7,7 +7,8 @@ export function rearCoastOptions(options, controlRateHz) {
   const lowSpeed = profile?.enabled === true && [profile.speed_bound_mps, profile.throttle_limit_percent,
     profile.neutral_settle_ms].every(value => Number.isFinite(value) && value > 0)
     ? { speedMps: profile.speed_bound_mps, throttleLimit: Math.min(100, profile.throttle_limit_percent),
-      neutralSettleMs: profile.neutral_settle_ms }
+      neutralSettleMs: profile.neutral_settle_ms,
+      targetDistanceM: Math.max(0, finite(profile.target_distance_m, 0)) }
     : null;
   return {
     enabled: options?.enabled === true,
@@ -61,11 +62,18 @@ export function rearCoastConstraint({ now, telemetry, config, appliedThrottle, m
   const immediateDelay = age + options.controlPeriodS;
   const rampTime = appliedThrottle / config.throttleDecelPercentS;
   const planningDelay = Math.max(timeout, age + rampTime) + options.controlPeriodS;
+  const stopDistanceM = base + speedMps * immediateDelay;
+  const closeRangeTracking = speed.speedSource === 'low_speed_profile' && profile.targetDistanceM > 0;
+  // Keep the tracking reference steady as cruise thrust changes. The age-aware
+  // stopping envelope still moves outward and can force an immediate stop.
+  const planningDistanceM = closeRangeTracking
+    ? Math.max(profile.targetDistanceM, stopDistanceM + speedMps * options.controlPeriodS)
+    : base + speedMps * planningDelay;
   return {
     ...speed,
-    ...(profile ? { throttleLimit: profile.throttleLimit, stabilizing } : {}),
+    ...(profile ? { throttleLimit: profile.throttleLimit, stabilizing, closeRangeTracking } : {}),
     coastDistanceM,
-    stopDistanceM: base + speedMps * immediateDelay,
-    followingDistanceM: Math.max(config.followingDistanceM, base + speedMps * planningDelay),
+    stopDistanceM,
+    followingDistanceM: Math.max(config.followingDistanceM, planningDistanceM),
   };
 }
