@@ -105,7 +105,13 @@
     "rear_coast_guard": {
       "enabled": true,
       "coast_seconds": 1.2,
-      "coast_offset_m": 0.03
+      "coast_offset_m": 0.03,
+      "uwb_only_low_speed": {
+        "enabled": false,
+        "speed_bound_mps": 0.72,
+        "throttle_limit_percent": 18,
+        "neutral_settle_ms": 8000
+      }
     },
     "side_follow": {
       "distance_m": 2,

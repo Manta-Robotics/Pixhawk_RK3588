@@ -187,8 +187,9 @@ export class UwbFollowController {
     this.reset();
   }
 
-  reset() {
-    this.relativeImuControl = new RelativeImuControl(this.config);
+  reset({ preserveRearCoast = false } = {}) {
+    const motion = preserveRearCoast ? this.relativeImuControl?.rearCoastMotion : undefined;
+    this.relativeImuControl = new RelativeImuControl(this.config, motion);
     this.previousDistanceM = null;
     this.previousBearingDeg = null;
     this.previousAt = null;

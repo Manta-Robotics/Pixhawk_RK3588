@@ -176,3 +176,37 @@ test('rear coast braking reserves coasting distance for stale ground speed and s
  assert.equal(held.rearCoast.speedMps, 2);
  assert.equal(held.throttlePercent, 0);
 });
+
+test('calibrated low-speed profile holds neutral before using a shorter distance without GPS', () => {
+ const controller = new UwbFollowController({
+  ...coastConfig, rear_coast_guard: { enabled: true, uwb_only_low_speed: {
+   enabled: true, speed_bound_mps: .72, throttle_limit_percent: 18, neutral_settle_ms: 8000,
+  } },
+ });
+ let result;
+ for (let now = 1000; now <= 8900; now += 100) {
+  result = controller.update({ now, telemetry: packet(now, 2.1), connected: true });
+  assert.equal(result.throttlePercent, 0);
+  assert.equal(result.rearCoast.speedSource, 'configured_limit');
+ }
+ for (let now = 9000; now <= 10500; now += 100) {
+  result = controller.update({ now, telemetry: packet(now, 4), connected: true });
+  assert.equal(result.rearCoast.speedSource, 'low_speed_profile');
+  assert.ok(result.throttlePercent <= 18);
+  assert.ok(result.rearCoast.followingDistanceM >= 1.5 && result.rearCoast.followingDistanceM <= 2);
+ }
+ assert.ok(result.throttlePercent > 0);
+ controller.reset({ preserveRearCoast: true });
+ result = controller.update({ now: 10900, telemetry: packet(10900, 2.4), connected: true });
+ assert.equal(result.rearCoast.speedSource, 'low_speed_profile');
+ assert.ok(result.throttlePercent > 0);
+ const faster = withGroundSpeed(packet(11000, 4), 11000, .9);
+ controller.update({ now: 11000, telemetry: faster, connected: true });
+ result = controller.update({ now: 11100, telemetry: packet(11100, 4), connected: true });
+ assert.equal(result.rearCoast.speedSource, 'configured_limit');
+ assert.equal(result.throttlePercent, 0);
+ controller.reset();
+ result = controller.update({ now: 11500, telemetry: packet(11500, 4), connected: true });
+ assert.equal(result.rearCoast.speedSource, 'configured_limit');
+ assert.equal(result.throttlePercent, 0);
+});

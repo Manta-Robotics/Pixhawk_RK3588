@@ -37,7 +37,9 @@ function bodyBearingConstraint(reference,c,d,cruise,deceleration){
   relativeVelocityBodyMps:{...v},throttleLimitPercent:Math.min(c.relativeThrottleLimitPercent,speedLimit*nominalScale)};
 }
 export class RelativeImuControl {
- constructor(config){this.c=config;this.reset();}
+ constructor(config,rearCoastMotion={established:false,neutralSince:null}){
+  this.c=config;this.rearCoastMotion=rearCoastMotion;this.reset();
+ }
  reset(){this.at=null;this.measurementAt=null;this.distance=null;this.rangeRate=0;this.cruise=0;this.throttle=0;this.steering=0;this.bearing=null;this.gpsSpeed=new UwbGpsSpeedLoop(this.c);this.nmpc=new UwbRelativeNmpc(this.c);}
  pause(){
   if(this.c.relativeNmpc?.enabled){
@@ -106,7 +108,7 @@ export class RelativeImuControl {
   // window is useful for prediction but introduces destabilizing feedback lag.
   this.at=now;
   const rearCoast = !reference && !policy && c.rearCoastGuard?.enabled
-   ? rearCoastConstraint({ now, telemetry, config: c, appliedThrottle: this.throttle }) : null;
+   ? rearCoastConstraint({ now, telemetry, config: c, appliedThrottle: this.throttle, motion: this.rearCoastMotion }) : null;
   const followingDistance=reference?.distanceM??rearCoast?.followingDistanceM??c.followingDistanceM;
   const error=d-followingDistance;
   const controlled=Math.abs(error)<=c.rangeDeadbandM?0:error;
@@ -155,9 +157,11 @@ export class RelativeImuControl {
    +(1+guidance.yawRateDamping)*bearingReference.bearingRateFeedForwardDegS,-c.maxYawRateDegS,c.maxYawRateDegS);
   const alignment=reference?1:clamp((c.bearingStopDeg-Math.abs(this.bearing))/(c.bearingStopDeg-c.bearingSlowdownDeg),0,1);
   requested*=turn.speedScale*alignment;
+  if(rearCoast?.throttleLimit!==undefined)requested=Math.min(requested,rearCoast.throttleLimit);
   const holdingDistance = Math.max(c.safetyDistanceM, rearCoast?.stopDistanceM ?? 0);
   const observedDistance = telemetry.uwb.distanceM;
-  const safety=d<=holdingDistance || (rearCoast && Number.isFinite(observedDistance) && observedDistance<=holdingDistance);
+  const safety=rearCoast?.stabilizing || d<=holdingDistance
+   || (rearCoast && Number.isFinite(observedDistance) && observedDistance<=holdingDistance);
   const pathHolding=pathActive&&path.desiredSpeedMps<=1e-6;
   if(bearingReference)requested=Math.min(requested,bearingReference.throttleLimitPercent);
   const referenceHolding=bearingReference&&bearingReference.positionErrorM<.01

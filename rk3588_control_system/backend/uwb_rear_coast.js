@@ -1,11 +1,20 @@
 const finite = (value, fallback) => Number.isFinite(value) ? value : fallback;
 
 export function rearCoastOptions(options, controlRateHz) {
+  const profile = options?.uwb_only_low_speed;
+  // The speed bound and neutral settling time belong to the same calibrated
+  // propulsion profile. Older installations keep their configured speed bound.
+  const lowSpeed = profile?.enabled === true && [profile.speed_bound_mps, profile.throttle_limit_percent,
+    profile.neutral_settle_ms].every(value => Number.isFinite(value) && value > 0)
+    ? { speedMps: profile.speed_bound_mps, throttleLimit: Math.min(100, profile.throttle_limit_percent),
+      neutralSettleMs: profile.neutral_settle_ms }
+    : null;
   return {
     enabled: options?.enabled === true,
     coastSeconds: Math.max(0.1, finite(options?.coast_seconds, 1.2)),
     coastOffsetM: Math.max(0, finite(options?.coast_offset_m, 0.03)),
     controlPeriodS: 1 / Math.max(2, Math.min(20, finite(controlRateHz, 10))),
+    lowSpeed,
   };
 }
 
@@ -25,9 +34,24 @@ function groundSpeed(now, telemetry, config) {
   return { speedMps: Math.min(limit, config.maxSpeedMps), speedSource: 'configured_limit' };
 }
 
-export function rearCoastConstraint({ now, telemetry, config, appliedThrottle }) {
+export function rearCoastConstraint({ now, telemetry, config, appliedThrottle, motion }) {
   const options = config.rearCoastGuard;
-  const speed = groundSpeed(now, telemetry, config);
+  const profile = options.lowSpeed;
+  let speed = groundSpeed(now, telemetry, config);
+  let stabilizing = false;
+  if (profile) {
+    if (speed.speedSource === 'ground_velocity') {
+      motion.established = speed.speedMps <= profile.speedMps;
+      motion.neutralSince = null;
+    } else {
+      if (!motion.established) {
+        if (motion.neutralSince === null || now < motion.neutralSince) motion.neutralSince = now;
+        motion.established = now - motion.neutralSince >= profile.neutralSettleMs;
+      }
+      if (motion.established) speed = { speedMps: profile.speedMps, speedSource: 'low_speed_profile' };
+      else stabilizing = true;
+    }
+  }
   const { speedMps } = speed;
   const coastDistanceM = options.coastSeconds * speedMps + options.coastOffsetM;
   const margin = Math.max(0.05, finite(config.prediction.measurement_noise_m, 0.12));
@@ -39,6 +63,7 @@ export function rearCoastConstraint({ now, telemetry, config, appliedThrottle })
   const planningDelay = Math.max(timeout, age + rampTime) + options.controlPeriodS;
   return {
     ...speed,
+    ...(profile ? { throttleLimit: profile.throttleLimit, stabilizing } : {}),
     coastDistanceM,
     stopDistanceM: base + speedMps * immediateDelay,
     followingDistanceM: Math.max(config.followingDistanceM, base + speedMps * planningDelay),

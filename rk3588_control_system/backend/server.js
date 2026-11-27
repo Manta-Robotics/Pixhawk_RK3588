@@ -4439,7 +4439,7 @@ function updateUwbFollow() {
     result.fusionReason = controlTelemetry.fusionReason;
   }
   if (result.positionWaiting && !uwbFollowState.positionWaiting) {
-    if (!uwbFollowController.followMode) uwbFollowController.reset();
+    if (!uwbFollowController.followMode) uwbFollowController.reset({ preserveRearCoast: true });
     intermittentUwbFollow.reset();
     addLog('UWB_FOLLOW', 'UWB position unavailable; maintaining neutral output in the current armed session');
   } else if (!result.positionWaiting && uwbFollowState.positionWaiting && result.safe) {
