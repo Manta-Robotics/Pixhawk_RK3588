@@ -129,3 +129,50 @@ test('production server resumes GPS-free throttle control without velocity-unit 
  assert.equal(box.uwbFollowState.status,'tracking');assert.ok(logs.some(s=>s.includes('Relative UWB/IMU tracking; throttle')));
  assert.ok(logs.every(s=>!s.includes('m/s')));
 });
+
+const coastConfig = {
+ ...config, uwb_timeout_ms: 450, relative_throttle_decel_percent_s: 45,
+ rear_coast_guard: { enabled: true },
+};
+function withGroundSpeed(telemetry, now, speed) {
+ return Object.assign(telemetry, {
+  gps: { fixType: 3, updatedAt: now },
+  ekf: { healthy: true, updatedAt: now },
+  position: { updatedAt: now },
+  velocity: { vx: speed, vy: 0 },
+ });
+}
+
+test('rear follow reserves stopping distance while the UWB range rate is zero', () => {
+ const controller = new UwbFollowController(coastConfig);
+ const telemetry = withGroundSpeed(packet(1000, 2), 1000, .4);
+ const result = controller.update({ now: 1000, telemetry, connected: true });
+ assert.equal(result.rangeRateMps, 0);
+ assert.ok(Math.abs(result.rearCoast.followingDistanceM - 1.15) < 1e-9);
+ assert.ok(Math.abs(result.rearCoast.coastDistanceM - .51) < 1e-9);
+ assert.equal(result.gpsSpeedControlActive, false);
+ assert.ok(result.throttlePercent > 0);
+
+ const hazard = withGroundSpeed(packet(1100, .95), 1100, .4);
+ const stopped = controller.update({ now: 1100, telemetry: hazard, connected: true });
+ assert.equal(stopped.reason, 'holding_distance');
+ assert.equal(stopped.throttlePercent, 0);
+ assert.equal(stopped.steeringDegrees, 0);
+});
+
+test('rear coast braking reserves coasting distance for stale ground speed and smooths regular braking', () => {
+ const controller = new UwbFollowController(coastConfig);
+ let result;
+ for (let now = 1000; now <= 1700; now += 100) {
+  result = controller.update({ now, telemetry: withGroundSpeed(packet(now, 3), now, .4), connected: true });
+ }
+ const braking = controller.update({ now: 1800,
+  telemetry: withGroundSpeed(packet(1800, 1.13), 1800, .4), connected: true });
+ assert.ok(braking.throttlePercent < result.throttlePercent);
+ assert.ok(result.throttlePercent - braking.throttlePercent <= 4.5 + 1e-9);
+ const stale = withGroundSpeed(packet(1900, 2), 1000, 0);
+ const held = controller.update({ now: 1900, telemetry: stale, connected: true });
+ assert.equal(held.rearCoast.speedSource, 'configured_limit');
+ assert.equal(held.rearCoast.speedMps, 2);
+ assert.equal(held.throttlePercent, 0);
+});

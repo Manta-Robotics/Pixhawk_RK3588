@@ -1,6 +1,7 @@
 import { PATH_FOLLOW_DEFAULTS } from './uwb_path_follow.js';
 import { TraditionalFastGuidance } from './traditional_fast_guidance.js';
 import { usableControlEstimate } from './uwb_target_prediction.js';
+import { rearCoastOptions } from './uwb_rear_coast.js';
 import { RelativeImuControl } from './uwb_relative_imu.js';
 import { RELATIVE_NMPC_DEFAULTS } from './uwb_relative_nmpc.js';
 import { uwbMeasurementUntrusted, uwbRawProtection } from './uwb_quality.js';
@@ -53,6 +54,7 @@ export class UwbFollowController {
   constructor(config = {}) {
     this.config = {
       prediction: config.prediction || {},
+      rearCoastGuard: rearCoastOptions(config.rear_coast_guard, config.control_rate_hz),
       pathFollow: {...PATH_FOLLOW_DEFAULTS,...config.path_follow,enabled:config.path_follow?.enabled===true},
       manualPropulsion: config.manual_propulsion === 'single_side',
       executionMode: ['acro','relative_imu'].includes(config.execution_mode) ? config.execution_mode : null,

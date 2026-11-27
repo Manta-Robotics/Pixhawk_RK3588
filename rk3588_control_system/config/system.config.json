@@ -102,6 +102,11 @@
     "traditional_yaw_rate_damping": 0.6,
     "traditional_minimum_turn_speed_scale": 0.15,
     "following_distance_m": 0.5,
+    "rear_coast_guard": {
+      "enabled": true,
+      "coast_seconds": 1.2,
+      "coast_offset_m": 0.03
+    },
     "side_follow": {
       "distance_m": 2,
       "position_gain": 0.4,
